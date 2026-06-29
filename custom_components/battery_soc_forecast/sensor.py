@@ -15,6 +15,7 @@ from homeassistant.components.sensor import (
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_BATTERY_MAX_KWH,
@@ -130,7 +131,7 @@ class BatterySoCForecastSensor(SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the forecast attributes."""
-        now = datetime.datetime.now()
+        now = dt_util.now()
         return {
             "unit_of_measurement": "%",
             "device_class": "battery",
@@ -185,33 +186,37 @@ class BatterySoCForecastSensor(SensorEntity):
             self.async_write_ha_state()
             return
 
-        now = datetime.datetime.now()
-
-        # Early exit: battery empty and not charging
-        if battery_soc_percent <= self._min_soc and charge_w <= 0:
-            iso_now = now.strftime("%Y-%m-%dT%H:%M:%S")
-            self._forecast_data = [[iso_now, round(battery_soc_percent, 1)]]
-            self._state = round(battery_soc_percent, 1)
-            self._time_empty = now.strftime("%H:%M")
-            self._time_full = "N/A"
-            self._remaining_time = 0.0
-            self._mode = "Empty"
-            self._attr_available = True
-            self.async_write_ha_state()
-            return
+        now = dt_util.now()
 
         # Validate values
         if discharge_w < 0 or charge_w < 0:
             _LOGGER.error("Canceled forecast: charge or discharge cannot be negative - discharge_w=%s, charge_w=%s", discharge_w, charge_w)
+            self._attr_available = False
+            self.async_write_ha_state()
             return
 
         if discharge_w > 0 and charge_w > 0:
             _LOGGER.error("Canceled forecast: charge and discharge > 0 at the same time - discharge_w=%s, charge_w=%s", discharge_w, charge_w)
+            self._attr_available = False
+            self.async_write_ha_state()
             return
 
-        # Calculate usable energy
-        usable_soc_percent = battery_soc_percent - self._min_soc
-        left_soc_percent = self._max_soc - battery_soc_percent
+        if self._battery_max_kwh <= 0:
+            _LOGGER.error("Canceled forecast: battery_max_kwh must be > 0 - got %s", self._battery_max_kwh)
+            self._attr_available = False
+            self.async_write_ha_state()
+            return
+
+        # The real SoC can legitimately drop below the configured min_soc
+        # (e.g. the inverter cutoff reacts slowly and discharges to 9% even
+        # though min_soc is 10%). In that case we must NOT clamp the forecast
+        # up to min_soc, otherwise the line flattens at min_soc and ignores any
+        # upcoming charge. Use the real value as the effective lower bound.
+        effective_min_soc = min(self._min_soc, battery_soc_percent)
+
+        # Calculate usable energy (never negative, even below min_soc)
+        usable_soc_percent = max(0.0, battery_soc_percent - self._min_soc)
+        left_soc_percent = max(0.0, self._max_soc - battery_soc_percent)
         usable_kwh = (usable_soc_percent / 100.0) * self._battery_max_kwh
         left_kwh = (left_soc_percent / 100.0) * self._battery_max_kwh
 
@@ -266,10 +271,18 @@ class BatterySoCForecastSensor(SensorEntity):
             future_pv = []
 
             def parse_iso(t_str: str) -> datetime.datetime:
-                try:
-                    return datetime.datetime.fromisoformat(t_str)
-                except ValueError:
-                    return datetime.datetime.strptime(t_str, "%Y-%m-%dT%H:%M:%S")
+                dt = dt_util.parse_datetime(t_str)
+                if dt is None:
+                    try:
+                        dt = datetime.datetime.fromisoformat(t_str)
+                    except ValueError:
+                        dt = datetime.datetime.strptime(t_str, "%Y-%m-%dT%H:%M:%S")
+                # Normalize to HA's local timezone. PV forecast providers
+                # (Solcast, Forecast.Solar, ...) emit timezone-aware timestamps;
+                # comparing those with a naive `now` would raise TypeError.
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=dt_util.DEFAULT_TIME_ZONE)
+                return dt_util.as_local(dt)
 
             # Parse future PV values
             for item in pv_forecast_data:
@@ -308,9 +321,10 @@ class BatterySoCForecastSensor(SensorEntity):
                     energy_change_kwh = (net_power_w / 1000.0) * time_delta_h
                     current_kwh += energy_change_kwh
 
-                    # Clamp to min/max limits
+                    # Clamp to min/max limits (effective floor allows the line
+                    # to start below min_soc and recover as PV charges).
                     max_kwh_allowed = self._battery_max_kwh * (self._max_soc / 100.0)
-                    min_kwh_allowed = self._battery_max_kwh * (self._min_soc / 100.0)
+                    min_kwh_allowed = self._battery_max_kwh * (effective_min_soc / 100.0)
 
                     if current_kwh >= max_kwh_allowed:
                         if time_full == "N/A":
@@ -323,7 +337,7 @@ class BatterySoCForecastSensor(SensorEntity):
                         current_kwh = min_kwh_allowed
 
                     current_soc = (current_kwh / self._battery_max_kwh) * 100.0
-                    current_soc = max(self._min_soc, min(self._max_soc, current_soc))
+                    current_soc = max(effective_min_soc, min(self._max_soc, current_soc))
 
                     _LOGGER.debug("Sim %s - PV:%sW Load:%sW Net:%sW EnergyChange:%s kWh SOC:%.1f%%",
                         sim_time.strftime("%H:%M"), pv_power_w, current_load_w, net_power_w,
@@ -344,14 +358,14 @@ class BatterySoCForecastSensor(SensorEntity):
             end_soc = None
             linear_end_time = None
 
-            if discharge_w > 0:
+            if discharge_w > 0 and usable_kwh > 0:
                 kw_rate = -(discharge_w / 1000.0)
                 remaining_time_h = usable_kwh / abs(kw_rate)
                 linear_end_time = now + datetime.timedelta(hours=remaining_time_h)
                 end_soc = self._min_soc
                 time_empty = linear_end_time.strftime("%H:%M")
                 _LOGGER.debug("Discharging mode - rate: %.3f kW, empty at: %s", kw_rate, time_empty)
-            elif charge_w > 0:
+            elif charge_w > 0 and left_kwh > 0:
                 kw_rate = charge_w / 1000.0
                 remaining_time_h = left_kwh / kw_rate
                 linear_end_time = now + datetime.timedelta(hours=remaining_time_h)
@@ -359,18 +373,30 @@ class BatterySoCForecastSensor(SensorEntity):
                 time_full = linear_end_time.strftime("%H:%M")
                 _LOGGER.debug("Charging mode - rate: %.3f kW, full at: %s", kw_rate, time_full)
             else:
+                # No usable change: battery empty (discharging but at/below min),
+                # full (charging but at/above max) or truly idle. Hold the real
+                # SoC flat across the whole forecast window so the chart draws a
+                # line, not a single point.
                 kw_rate = 0.0
                 remaining_time_h = float(self._max_forecast_h)
                 linear_end_time = now + datetime.timedelta(hours=self._max_forecast_h)
                 end_soc = battery_soc_percent
-                _LOGGER.debug("Idle mode - keeping SOC at %.1f%%", battery_soc_percent)
+                if battery_soc_percent <= self._min_soc:
+                    self._mode = "Empty"
+                    time_empty = now.strftime("%H:%M")
+                elif battery_soc_percent >= self._max_soc:
+                    self._mode = "Full"
+                    time_full = now.strftime("%H:%M")
+                else:
+                    self._mode = "Idle"
+                _LOGGER.debug("Idle/empty/full mode - holding SOC at %.1f%%", battery_soc_percent)
 
             while next_slot < linear_end_time:
                 iso_key = next_slot.strftime("%Y-%m-%dT%H:%M:%S")
                 time_passed_h = (next_slot - now).total_seconds() / 3600.0
                 remaining_kwh = total_start_kwh + (kw_rate * time_passed_h)
                 remaining_soc = (remaining_kwh / self._battery_max_kwh) * 100.0
-                remaining_soc = max(self._min_soc, min(self._max_soc, remaining_soc))
+                remaining_soc = max(effective_min_soc, min(self._max_soc, remaining_soc))
 
                 forecast_data.append([iso_key, round(remaining_soc, 1)])
                 next_slot += datetime.timedelta(minutes=15)
@@ -389,6 +415,10 @@ class BatterySoCForecastSensor(SensorEntity):
             self._mode, self._state, time_empty, time_full, remaining_time_h)
         self.async_write_ha_state()
         _LOGGER.debug("Forecast update finished successfully")
+
+    async def async_update(self) -> None:
+        """Recompute the forecast on demand (e.g. homeassistant.update_entity)."""
+        await self.async_update_forecast()
 
     async def async_will_remove_from_hass(self) -> None:
         """Cleanup when entity is removed."""

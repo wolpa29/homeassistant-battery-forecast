@@ -1,7 +1,10 @@
 """Battery SoC Forecast integration."""
 
+import asyncio
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 PLATFORMS = ["sensor"]
 
@@ -10,23 +13,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Battery SoC Forecast from a config entry."""
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # Trigger initial sensor update after setup completes
-    hass.async_create_task(async_trigger_sensor_update(hass))
+    hass.async_create_task(async_trigger_sensor_update(hass, entry))
     return True
 
 
-async def async_trigger_sensor_update(hass: HomeAssistant) -> None:
+async def async_trigger_sensor_update(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Trigger an immediate sensor update after a short delay."""
-    import asyncio
     # Wait for the sensor to be fully initialized
     await asyncio.sleep(0.5)
 
-    state = hass.states.get("sensor.battery_soc_forecast")
-    if state:
-        # Trigger state update by calling update_entity service
+    # Resolve the entities that belong to this config entry instead of relying
+    # on a hardcoded entity_id (which breaks with multiple instances or renames).
+    ent_reg = er.async_get(hass)
+    entity_ids = [
+        e.entity_id
+        for e in er.async_entries_for_config_entry(ent_reg, entry.entry_id)
+    ]
+    if entity_ids:
         await hass.services.async_call(
             "homeassistant",
             "update_entity",
-            {"entity_id": "sensor.battery_soc_forecast"},
+            {"entity_id": entity_ids},
             blocking=True,
         )
 

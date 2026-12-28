@@ -1,0 +1,23 @@
+{
+  "entity": {
+    "sensor": {
+      "forecast_end_soc": { "default": "mdi:chart-timeline-variant" },
+      "full_at": { "default": "mdi:battery-charging-100" },
+      "empty_at": { "default": "mdi:battery-low" },
+      "remaining_time": { "default": "mdi:timer-sand" },
+      "mode": {
+        "default": "mdi:chart-line",
+        "state": {
+          "advanced": "mdi:solar-power",
+          "idle": "mdi:pause-circle-outline",
+          "full": "mdi:battery",
+          "empty": "mdi:battery-low"
+        }
+      },
+      "status": {
+        "default": "mdi:alert-circle-outline",
+        "state": { "ok": "mdi:check-circle-outline" }
+      }
+    }
+  }
+}

@@ -1,33 +1,122 @@
 {
+  "title": "Battery SoC Forecast",
   "config": {
     "step": {
       "user": {
-        "title": "Battery SoC Forecast Einrichtung",
-        "description": "Konfiguriere deine Batterie- und (optional) PV-Forecast-Entitäten.\\n\\n**Linearer Modus**: Verwendet die aktuelle Lade-/Entladeleistung für eine einfache lineare Vorhersage.\\n**Erweiterter Modus**: Benötigt die [pv_forecast_planner](https://github.com/wolpa29/pv_forecast_planner) Integration. Aktiviere den Schalter unten und gib die PV-Forecast- und Verbrauchs-Entitäten für eine genauere Simulation an.",
+        "title": "Dein Batteriespeicher",
+        "description": "Wähle getrennte, positive Leistungswerte für Laden und Entladen. Die Batterieprognose bleibt lokal.",
         "data": {
-          "battery_soc_entity": "Batterie SoC Entität",
-          "discharge_w_entity": "Batterie Entladeleistung Entität (W)",
-          "charge_w_entity": "Batterie Ladeleistung Entität (W)",
-          "battery_max_kwh": "Maximale Batteriekapazität (kWh)",
-          "min_soc": "Minimum SoC (%)",
-          "max_soc": "Maximum SoC (%)",
-          "use_advanced_mode": "Erweiterten Modus aktivieren (PV Forecast)",
-          "pv_forecast_entity": "PV Forecast Entität (pv_forecast_planner)",
-          "load_entity": "Stromnetz Verbrauch Entität (W)"
+          "battery_soc_entity": "Ladestand",
+          "charge_w_entity": "Ladeleistung",
+          "discharge_w_entity": "Entladeleistung",
+          "battery_max_kwh": "Kapazität bei 100 %",
+          "min_soc": "Reserve",
+          "max_soc": "Ladegrenze",
+          "max_forecast_h": "Vorschau",
+          "update_interval": "Aktualisieren alle",
+          "use_advanced_mode": "PV-Erzeugung und Hausverbrauch einbeziehen"
+        },
+        "data_description": {
+          "battery_max_kwh": "Gib die Kapazität vor Abzug der Reserve an.",
+          "use_advanced_mode": "Wähle im nächsten Schritt deine PV-Prognose aus. Ohne PV rechnet die Vorschau mit der aktuellen Batterieleistung."
+        }
+      },
+      "reconfigure": {
+        "title": "Speicher anpassen",
+        "description": "Wähle getrennte, positive Leistungswerte für Laden und Entladen. Die Batterieprognose bleibt lokal.",
+        "data": {
+          "battery_soc_entity": "Ladestand",
+          "charge_w_entity": "Ladeleistung",
+          "discharge_w_entity": "Entladeleistung",
+          "battery_max_kwh": "Kapazität bei 100 %",
+          "min_soc": "Reserve",
+          "max_soc": "Ladegrenze",
+          "max_forecast_h": "Vorschau",
+          "update_interval": "Aktualisieren alle",
+          "use_advanced_mode": "PV-Erzeugung und Hausverbrauch einbeziehen"
+        },
+        "data_description": {
+          "battery_max_kwh": "Gib die Kapazität vor Abzug der Reserve an.",
+          "use_advanced_mode": "Wähle im nächsten Schritt deine PV-Prognose aus. Ohne PV rechnet die Vorschau mit der aktuellen Batterieleistung."
+        }
+      },
+      "solar": {
+        "title": "Solarstrom und Verbrauch",
+        "description": "Die Vorschau nutzt PV-Leistungswerte im 15-Minuten-Takt. Fehlt eine Quelle, rechnet sie mit der gemessenen Batterieleistung weiter.",
+        "data": {
+          "pv_forecast_entity": "PV-Prognose",
+          "load_entity": "Gesamter Hausverbrauch",
+          "charge_efficiency": "Ladewirkungsgrad",
+          "discharge_efficiency": "Entladewirkungsgrad",
+          "max_charge_w": "Maximale Ladeleistung",
+          "max_discharge_w": "Maximale Entladeleistung"
+        },
+        "data_description": {
+          "pv_forecast_entity": "Wähle die normale oder die vorsichtige Leistungsprognose aus [PV Forecast Planner](https://github.com/wolpa29/homeassistant-pv-forecast-planner).",
+          "load_entity": "Verwende den gesamten Hausverbrauch ohne Batterieladung. Die Prognose nimmt diesen Wert bis zur nächsten Aktualisierung als konstant an. Netzbezug allein unterschätzt den Verbrauch.",
+          "max_discharge_w": "Beide Leistungsgrenzen gelten auf der Wechselstromseite. 0 bedeutet unbegrenzt."
         }
       }
     },
     "error": {
-      "unknown": "Ein unbekannter Fehler ist aufgetreten. Bitte prüfe die Logs."
+      "different_source": "Wähle für jeden Eingang einen eigenen Sensor.",
+      "missing_source": "Wähle einen vorhandenen und aktivierten Sensor.",
+      "self_reference": "Wähle eine Quelle außerhalb von Battery SoC Forecast.",
+      "percent_unit": "Wähle einen Ladestand in Prozent.",
+      "power_unit": "Wähle eine Leistung in W, kW oder einer anderen Leistungseinheit.",
+      "missing_curve": "Dem gewählten Sensor fehlt das Attribut „forecast“.",
+      "invalid_number": "Gib in jedem Feld eine endliche Zahl ein.",
+      "limits": "Die Ladegrenze muss über der Reserve liegen.",
+      "interval": "Gib ganze Sekunden ein."
     },
     "abort": {
-      "single_instance_allowed": "Nur eine Battery SoC Forecast Konfiguration ist erlaubt."
+      "already_configured": "Für diese Batterie gibt es bereits eine Prognose. Öffne ihre Einstellungen, um sie anzupassen.",
+      "reconfigure_successful": "Die Batterieprognose wurde mit den neuen Einstellungen aktualisiert."
     }
   },
   "entity": {
     "sensor": {
-      "battery_soc_forecast": {
-        "name": "Batterie SoC Vorhersage"
+      "forecast_end_soc": {
+        "name": "Ladestand am Ende der Vorschau"
+      },
+      "full_at": {
+        "name": "Ladegrenze erreicht um"
+      },
+      "empty_at": {
+        "name": "Reserve erreicht um"
+      },
+      "remaining_time": {
+        "name": "Zeit bis zur nächsten Grenze"
+      },
+      "mode": {
+        "name": "Prognosemodus",
+        "state": {
+          "advanced": "Solarstrom und Verbrauch",
+          "linear": "Aktuelle Leistung",
+          "idle": "Bereitschaft",
+          "full": "Ladegrenze erreicht",
+          "empty": "Reserve erreicht"
+        }
+      },
+      "status": {
+        "name": "Prognosestatus",
+        "state": {
+          "ok": "Aktuell",
+          "invalid_settings": "Speichereinstellungen prüfen",
+          "invalid_measurement": "Messwerte prüfen",
+          "soc_unavailable": "Warte auf Ladestand",
+          "invalid_soc": "Ladestand ungültig",
+          "power_unavailable": "Warte auf Batterieleistung",
+          "invalid_power": "Batterieleistung und Einheiten prüfen",
+          "conflicting_power": "Gleichzeitige Ladung und Entladung",
+          "invalid_load": "Hausverbrauch prüfen",
+          "pv_unavailable": "Warte auf PV-Prognose",
+          "invalid_pv": "PV-Prognose ungültig",
+          "pv_gap": "PV-Prognose unvollständig",
+          "pv_expired": "PV-Prognose abgelaufen",
+          "pv_partial": "Eingeschränkte PV-Prognose",
+          "pv_cached": "Gespeicherte PV-Prognose"
+        }
       }
     }
   }

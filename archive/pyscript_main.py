@@ -1,14 +1,14 @@
 import datetime
 
-BATTERY_SOC_PERCENT = "sensor.sn_3015651602_battery_soc_total"
-DISCHARGE_W = "sensor.sn_3015651602_battery_power_discharge_total"
-CHARGE_W = "sensor.sn_3015651602_battery_power_charge_total"
+BATTERY_SOC_PERCENT = "sensor.example_battery_soc_total"
+DISCHARGE_W = "sensor.example_battery_power_discharge_total"
+CHARGE_W = "sensor.example_battery_power_charge_total"
 TARGET_ENTITY = "sensor.battery_linear_forecast"
 
 # Optional: Entitäten für PV-Forecast und Hausverbrauch eintragen.
 # Wenn du sie deaktivieren willst, einfach auf None oder "" setzen.
 PV_FORECAST_ENTITY = "sensor.pv_forecast_planner_safe_forecast_power"
-LOAD_ENTITY = "sensor.sn_3015651602_grid_power"
+LOAD_ENTITY = "sensor.example_home_consumption"
 
 BATTERY_MAX_KWH = 22.0
 MIN_SOC = 10.0  # Minimum SoC in percent

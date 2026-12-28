@@ -52,7 +52,7 @@
           "max_discharge_w": "Maximale Entladeleistung"
         },
         "data_description": {
-          "pv_forecast_entity": "Wähle die normale oder die vorsichtige Leistungsprognose aus [PV Forecast Planner](https://github.com/wolpa29/homeassistant-pv-forecast-planner).",
+          "pv_forecast_entity": "Wähle in PV Forecast Planner die PV-Prognose oder die vorsichtige PV-Prognose.",
           "load_entity": "Verwende den gesamten Hausverbrauch ohne Batterieladung. Die Prognose nimmt diesen Wert bis zur nächsten Aktualisierung als konstant an. Netzbezug allein unterschätzt den Verbrauch.",
           "max_discharge_w": "Beide Leistungsgrenzen gelten auf der Wechselstromseite. 0 bedeutet unbegrenzt."
         }

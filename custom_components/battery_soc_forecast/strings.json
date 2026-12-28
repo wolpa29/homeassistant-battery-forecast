@@ -52,7 +52,7 @@
           "max_discharge_w": "Maximum discharging power"
         },
         "data_description": {
-          "pv_forecast_entity": "Choose the power forecast or the conservative power forecast from [PV Forecast Planner](https://github.com/wolpa29/homeassistant-pv-forecast-planner).",
+          "pv_forecast_entity": "In PV Forecast Planner, select Forecast power or Safe forecast power.",
           "load_entity": "Select total household demand excluding battery charging. The projection holds this value constant until the next update. Grid import alone understates demand.",
           "max_discharge_w": "Both limits apply on the AC side. Use 0 for no limit."
         }

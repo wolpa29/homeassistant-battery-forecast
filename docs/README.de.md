@@ -37,7 +37,7 @@ Gib die Kapazität bei 100 % an. Reserve und Ladegrenze trägst du separat ein. 
 
 Für eine Kurve wie im Bild aktiviere **PV-Erzeugung und Hausverbrauch einbeziehen**.
 
-- **PV-Prognose** → Wähle die normale oder die vorsichtige PV-Prognose aus [PV Forecast Planner](https://github.com/wolpa29/homeassistant-pv-forecast-planner).
+- **PV-Prognose** → Wähle die Gesamtprognose (*Leistung* oder *Vorsichtige Prognoseleistung*) aus [PV Forecast](https://github.com/wolpa29/homeassistant-pv-forecast).
 - **Gesamter Hausverbrauch** → Wähle den Verbrauch des Hauses ohne Batterieladung. Dein Netzbezug kann auch bei laufender Waschmaschine 0 W betragen.
 
 Bis zur nächsten Aktualisierung rechnet die Prognose mit gleichbleibendem Verbrauch. Fehlen die PV-Daten, verwendet sie die aktuelle Batterieleistung.

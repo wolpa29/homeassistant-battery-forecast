@@ -37,7 +37,7 @@ Enter the capacity at 100%, then set your reserve and charge limit. A **10 kWh**
 
 Turn on **Include solar production and house load** for a curve like the one above.
 
-- **PV forecast** → Choose *Forecast power* or *Safe forecast power* from [PV Forecast Planner](https://github.com/wolpa29/homeassistant-pv-forecast-planner).
+- **PV forecast** → Choose the site total (*Power* or *Conservative power*) from [PV Forecast](https://github.com/wolpa29/homeassistant-pv-forecast).
 - **Total household power** → Choose whole-home consumption excluding battery charging. Grid import can be zero while your house is using power.
 
 The calculation holds that reading steady until the next update. Without solar data it uses the battery's current power.

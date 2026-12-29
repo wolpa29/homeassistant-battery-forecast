@@ -33,7 +33,7 @@ Select a time window to zoom into the curve. Drag across the chart or use the ar
 
 For a 10 kWh battery at 50% with a 10% reserve, 4 kWh are available. A constant discharge of 1 kW reaches the reserve after 4 hours. The plotted projection ends at the earlier of the configured horizon and the limit. The calculated remaining duration can extend beyond the chart.
 
-**Solar and consumption** adds a second setup step. Choose a power forecast from [PV Forecast Planner](https://github.com/wolpa29/homeassistant-pv-forecast-planner) and the **total household demand excluding battery charging**. Using grid import alone can incorrectly show a charging battery while the home draws power from storage. This mode uses all of the following inputs.
+**Solar and consumption** adds a second setup step. Choose a power forecast from [PV Forecast](https://github.com/wolpa29/homeassistant-pv-forecast) and the **total household demand excluding battery charging**. Using grid import alone can incorrectly show a charging battery while the home draws power from storage. This mode uses all of the following inputs.
 
 | Input | Meaning |
 | --- | --- |

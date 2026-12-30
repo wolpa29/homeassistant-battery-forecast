@@ -169,3 +169,57 @@ def test_invalid_settings():
         Model(10, 80, 20, 1)
     with pytest.raises(InvalidInput):
         Model(10, 10, 100, float("nan"))
+
+
+@pytest.mark.parametrize(
+    ("start_soc", "solar", "expected", "boundary"),
+    [(11, 0, 10, "empty_at"), (99, 8000, 100, "full_at")],
+)
+def test_solar_exact_early_limit_and_plateau(start_soc, solar, expected, boundary):
+    data = Series(powers(*([solar] * 4)), 4000)
+    result = simulate(NOW, MODEL, start_soc, None, data)
+    hit = NOW + timedelta(seconds=90)
+    assert getattr(result, boundary) == hit
+    assert result.points[1:3] == ((hit, expected), (NOW + STEP, expected))
+    assert result.remaining_h == pytest.approx(90 / 3600)
+    assert result.points[-1] == (NOW + HOUR, expected)
+
+
+def test_multiple_crossings_and_exact_slot_boundary():
+    data = Series(powers(0, 8000, 0, 8000), 4000)
+    result = simulate(NOW, Model(10, 10, 20, 1), 15, None, data)
+    times = [t for t, _ in result.points]
+    assert times == sorted(set(times))
+    assert result.empty_at == NOW + STEP / 2
+    assert result.full_at == NOW + 2 * STEP
+    assert times == [
+        NOW,
+        NOW + STEP / 2,
+        NOW + STEP,
+        NOW + 2 * STEP,
+        NOW + 3 * STEP,
+        NOW + 4 * STEP,
+    ]
+
+
+def test_profile_uses_each_utc_slot_and_does_not_make_up_a_fallback():
+    series = Series(
+        powers(2000, 2000, 2000, 2000), 1000, load_by_slot=powers(1000, 3000, 0, 4000)
+    )
+    assert [v for _, v in simulate(NOW, MODEL, 50, None, series).points] == [
+        50,
+        52.5,
+        50,
+        55,
+        50,
+    ]
+    with pytest.raises(InvalidInput, match="invalid_power"):
+        simulate(NOW + HOUR, MODEL, 50, None, series)
+
+
+def test_unaligned_end_is_a_real_gap_not_an_extra_quarter():
+    now = NOW + STEP / 2
+    result = simulate(now, MODEL, 20, -1000, Series(powers(0, 0, 0, 0), 1000))
+    assert result.status == "partial" and result.reason == "pv_gap"
+    assert result.points[-1][0] == NOW + HOUR
+    assert result.empty_at is None

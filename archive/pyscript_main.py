@@ -7,7 +7,7 @@ TARGET_ENTITY = "sensor.battery_linear_forecast"
 
 # Optional: Entitäten für PV-Forecast und Hausverbrauch eintragen.
 # Wenn du sie deaktivieren willst, einfach auf None oder "" setzen.
-PV_FORECAST_ENTITY = "sensor.pv_forecast_planner_safe_forecast_power"
+PV_FORECAST_ENTITY = "sensor.pv_forecast_planner_forecast_power"
 LOAD_ENTITY = "sensor.example_home_consumption"
 
 BATTERY_MAX_KWH = 22.0

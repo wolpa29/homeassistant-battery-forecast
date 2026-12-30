@@ -1,15 +1,15 @@
 {
-  "title": "Battery SoC Forecast",
+  "title": "Battery Forecast",
   "config": {
     "step": {
       "user": {
         "title": "Your battery",
-        "description": "Choose separate, positive readings for charge and discharge power. The battery forecast stays local.",
+        "description": "Choose separate charging and discharging sensors in W or kW. The inactive direction should read 0.",
         "data": {
           "battery_soc_entity": "State of charge",
           "charge_w_entity": "Charging power",
           "discharge_w_entity": "Discharging power",
-          "battery_max_kwh": "Usable capacity at 100%",
+          "battery_max_kwh": "Capacity at 100%",
           "min_soc": "Reserve",
           "max_soc": "Charge limit",
           "max_forecast_h": "Forecast horizon",
@@ -17,18 +17,18 @@
           "use_advanced_mode": "Include solar production and house load"
         },
         "data_description": {
-          "battery_max_kwh": "Enter the capacity before subtracting the reserve.",
+          "battery_max_kwh": "Enter your battery’s capacity before subtracting the reserve.",
           "use_advanced_mode": "Choose your solar forecast in the next step. Leave this off to project current battery power."
         }
       },
       "reconfigure": {
         "title": "Battery settings",
-        "description": "Choose separate, positive readings for charge and discharge power. The battery forecast stays local.",
+        "description": "Choose separate charging and discharging sensors in W or kW. The inactive direction should read 0.",
         "data": {
           "battery_soc_entity": "State of charge",
           "charge_w_entity": "Charging power",
           "discharge_w_entity": "Discharging power",
-          "battery_max_kwh": "Usable capacity at 100%",
+          "battery_max_kwh": "Capacity at 100%",
           "min_soc": "Reserve",
           "max_soc": "Charge limit",
           "max_forecast_h": "Forecast horizon",
@@ -36,42 +36,63 @@
           "use_advanced_mode": "Include solar production and house load"
         },
         "data_description": {
-          "battery_max_kwh": "Enter the capacity before subtracting the reserve.",
+          "battery_max_kwh": "Enter your battery’s capacity before subtracting the reserve.",
           "use_advanced_mode": "Choose your solar forecast in the next step. Leave this off to project current battery power."
         }
       },
       "solar": {
         "title": "Solar and consumption",
-        "description": "The model uses 15-minute power forecasts. If a source is missing, it falls back to measured battery power.",
+        "description": "If the solar forecast or household reading is missing, Battery Forecast uses measured battery power when available.",
         "data": {
           "pv_forecast_entity": "PV forecast",
           "load_entity": "Total household power",
+          "load_method": "Consumption forecast",
           "charge_efficiency": "Charging efficiency",
           "discharge_efficiency": "Discharging efficiency",
           "max_charge_w": "Maximum charging power",
           "max_discharge_w": "Maximum discharging power"
         },
         "data_description": {
-          "pv_forecast_entity": "In PV Forecast Planner, select Forecast power or Safe forecast power.",
-          "load_entity": "Select total household demand excluding battery charging. The projection holds this value constant until the next update. Grid import alone understates demand.",
-          "max_discharge_w": "Both limits apply on the AC side. Use 0 for no limit."
+          "pv_forecast_entity": "In PV Forecast, select Power on the site device. Choose an individual array only if it alone supplies the battery.",
+          "load_entity": "Choose whole-home demand excluding battery charging. Grid import alone understates demand.",
+          "load_method": "The profile learns your daily pattern. Until it has enough data, it uses smoothed demand or the current reading at startup.",
+          "max_charge_w": "Enter the inverter’s AC charging limit. Set 0 W for no limit.",
+          "max_discharge_w": "Enter the AC discharging limit. Set 0 W for no limit."
+        }
+      },
+      "confirm_array": {
+        "title": "Use just one array?",
+        "description": "“{array}” is one of several arrays. If more than one charges this battery, choose the forecast for the whole site.",
+        "menu_options": {
+          "solar": "Change solar forecast",
+          "keep_array": "Use just this array"
         }
       }
     },
     "error": {
       "different_source": "Choose a different sensor for each input.",
       "missing_source": "Choose an existing, enabled sensor.",
-      "self_reference": "Choose a source outside Battery SoC Forecast.",
+      "self_reference": "Choose a source outside Battery Forecast.",
       "percent_unit": "Choose a state of charge reported in %.",
       "power_unit": "Choose a power reading in W, kW or another unit of power.",
       "missing_curve": "The selected sensor has no forecast attribute.",
       "invalid_number": "Enter a finite number in each field.",
       "limits": "Set the charge limit above the reserve.",
-      "interval": "Enter whole seconds."
+      "interval": "Enter whole seconds.",
+      "invalid_curve": "Choose a solar forecast with timestamps and power in watts at 15-minute intervals."
     },
     "abort": {
       "already_configured": "This battery already has a forecast. Open its settings to make changes.",
       "reconfigure_successful": "The battery forecast now uses the new settings."
+    }
+  },
+  "selector": {
+    "load_method": {
+      "options": {
+        "profile": "Learned daily profile",
+        "smoothed": "Smoothed demand",
+        "instant": "Current reading"
+      }
     }
   },
   "entity": {

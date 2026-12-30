@@ -1,4 +1,4 @@
-"""Battery SoC Forecast."""
+"""Battery Forecast."""
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, HomeAssistant, callback
@@ -7,9 +7,10 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_entity_registry_updated_event
 from homeassistant.helpers.typing import ConfigType
 
-from .const import BASIC_SOURCES, DOMAIN, PLATFORMS, SOC, SOLAR_SOURCES
+from .const import BASIC_SOURCES, DOMAIN, NAME, PLATFORMS, SOC, SOLAR_SOURCES
 from .coordinator import BatteryCoordinator, BatteryEntry, source_ids
 from .frontend import async_register_card
+from .load_profile import LoadProfile
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -25,9 +26,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: BatteryEntry) -> bool:
     # Clear the obsolete optional source even if the entry already uses schema v2.
     # Drop it once on setup, without another migration or changing any source IDs.
     legacy = "planned_load_entity"
-    if legacy in entry.data or legacy in entry.options:
+    # Only update the exact former factory title. Registry keys, names set
+    # by the user and sensor IDs are independent of this display change.
+    title = NAME if entry.title == "Battery SoC Forecast" else entry.title
+    if title != entry.title or legacy in entry.data or legacy in entry.options:
         hass.config_entries.async_update_entry(
             entry,
+            title=title,
             data={k: v for k, v in entry.data.items() if k != legacy},
             options={k: v for k, v in entry.options.items() if k != legacy},
         )
@@ -80,3 +85,8 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await er.async_migrate_entries(hass, entry.entry_id, migrate)
         hass.config_entries.async_update_entry(entry, version=2, minor_version=1)
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: BatteryEntry) -> None:
+    """Forget local consumption history when the user removes a battery."""
+    await LoadProfile.async_remove(hass, entry)

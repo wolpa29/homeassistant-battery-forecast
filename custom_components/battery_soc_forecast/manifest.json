@@ -1,7 +1,7 @@
 {
   "domain": "battery_soc_forecast",
-  "name": "Battery SoC Forecast",
-  "after_dependencies": ["frontend", "http"],
+  "name": "Battery Forecast",
+  "after_dependencies": ["frontend", "http", "recorder"],
   "categories": ["energy.solar_batteries"],
   "codeowners": ["@wolpa29"],
   "config_flow": true,
@@ -10,5 +10,5 @@
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/wolpa29/homeassistant-battery-forecast/issues",
   "requirements": [],
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

@@ -1,49 +1,47 @@
-# Battery SoC Forecast
+# <img src="../assets/icon.png" width="38" alt=""> Battery Forecast
 
-Home Assistant ab 2026.12 · [English](../README.md) · [Sensoren und Beispiele](reference.md)
+Home Assistant ab 2026.12 · [English](../README.md) · [Sensoren und Beispiele](reference.md) · [Version 0.2.0](https://github.com/wolpa29/homeassistant-battery-forecast/releases/tag/v0.2.0)
 
-Reicht der Akku bis zum Sonnenaufgang? Genau das wollte ich morgens und abends auf einen Blick sehen. Die Integration liest deine Sensoren und berechnet die Kurve lokal. Sie greift nicht in die Ladesteuerung ein.
+**Reicht der Akku bis zum Sonnenaufgang?** Battery Forecast zeigt, wann dein Heimspeicher voraussichtlich voll ist und wann er die Reserve erreicht. Die Integration berechnet den Ladestand (SoC) lokal und greift nie in die Ladesteuerung ein.
 
 <p align="center">
-  <img src="../assets/card-de.png" width="430" alt="Beispiel mit 42 % Ladestand, vollem Akku um 11:48 Uhr und 15 % Reserve am nächsten Morgen">
-  <br><sub>Beispiel · Um 11:48 Uhr ist der Akku voll. Am nächsten Morgen um 07:18 Uhr erreicht er die Reserve.</sub>
+  <img src="../assets/card-de.png" width="430" alt="Um 09:00 Uhr liegt der Ladestand bei 42 %. Für die erste Viertelstunde rechnet das Profil mit 950 W Hausverbrauch.">
+  <br><sub>Um 11:48 Uhr ist der Akku voll. Am nächsten Morgen um 06:06 Uhr erreicht er die Reserve von 15 %.</sub>
 </p>
 
 ## 1. Installieren
 
 [![Im Home Assistant Marketplace öffnen](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=wolpa29&repository=homeassistant-battery-forecast&category=integration)
 
-Wähle **Installieren** und verbinde bei Bedarf GitHub. Du kannst auch unter **Einstellungen → Marketplace** [diesen GitHub-Link](https://github.com/wolpa29/homeassistant-battery-forecast) hinzufügen. Wähle als Typ **Integration**.
+Wähle im Marketplace **Installieren**. Alternativ füge [dieses Repository](https://github.com/wolpa29/homeassistant-battery-forecast) unter **HACS → ⋮ → Benutzerdefinierte Repositorys** als **Integration** hinzu und lade **Battery Forecast** herunter.
 
-Starte Home Assistant neu. Falls sich die Einrichtung nicht öffnet, gehe zu **Einstellungen → Geräte & Dienste → Integration hinzufügen → Battery SoC Forecast**.
+Starte Home Assistant neu. Öffne **Einstellungen → Geräte & Dienste → Integration hinzufügen → Battery Forecast**.
 
-**Du nutzt schon 0.0.x?** Erstelle ein Backup und installiere das Update unter **Einstellungen → Updates**. Behalte deinen Eintrag und prüfe über **⋮ → Neu konfigurieren** die Einheiten der Sensoren.
+**Update von Battery SoC Forecast?** Behalte deinen Eintrag und nutze **⋮ → Neu konfigurieren**. Deine Sensor-IDs und selbst vergebenen Namen bleiben erhalten. [Hinweise zum Update](reference.md#updating)
 
 ## 2. Drei Sensoren auswählen
 
-So sollten die Werte aussehen, wenn dein Akku gerade 1 kW abgibt.
+So sehen die Werte aus, wenn dein Akku gerade 1 kW abgibt.
 
-| Feld | Beispiel | Welcher Wert? |
-| --- | ---: | --- |
-| Ladestand | 50 % | Aktueller Akkustand |
-| Ladeleistung | 0 W | Leistung, die in den Akku fließt |
-| Entladeleistung | 1.000 W | Leistung, die der Akku abgibt |
+| Ladestand | Ladeleistung | Entladeleistung |
+| ---: | ---: | ---: |
+| 50 % | 0 W | 1.000 W |
 
-Laden und Entladen brauchen zwei getrennte Sensoren in W oder kW. Beide Werte sind positiv oder null. Die inaktive Richtung zeigt null an.
+Wähle getrennte Leistungssensoren in W oder kW. Gib die volle Kapazität vor Abzug der Reserve ein. Bei **10 kWh** Kapazität, **50 %** Ladestand und **10 %** Reserve kann der Akku etwa **4 Stunden** lang 1 kW liefern.
 
-Gib die Kapazität bei 100 % an. Reserve und Ladegrenze trägst du separat ein. Bei **10 kWh** Kapazität, **50 %** Ladestand und **10 %** Reserve bleiben **4 kWh** übrig. Bei 1 kW reicht das für etwa **4 Stunden**.
-
-## 3. Optional mit Solarstrom rechnen
+## 3. Solarstrom und Hausverbrauch einbeziehen
 
 Für eine Kurve wie im Bild aktiviere **PV-Erzeugung und Hausverbrauch einbeziehen**.
 
-- **PV-Prognose** → Wähle die Gesamtprognose (*Leistung* oder *Vorsichtige Prognoseleistung*) aus [PV Forecast](https://github.com/wolpa29/homeassistant-pv-forecast).
-- **Gesamter Hausverbrauch** → Wähle den Verbrauch des Hauses ohne Batterieladung. Dein Netzbezug kann auch bei laufender Waschmaschine 0 W betragen.
+- Wenn alle Anlagen den Speicher laden, wähle in [PV Forecast](https://github.com/wolpa29/homeassistant-pv-forecast) am Gesamtgerät **Prognoseleistung** (früher **Leistung**).
+- Wähle den gesamten Hausverbrauch ohne Batterieladung. Gib die Leistungsgrenzen des Wechselrichters auf der Wechselstromseite in Watt ein. 0 bedeutet unbegrenzt.
 
-Bis zur nächsten Aktualisierung rechnet die Prognose mit gleichbleibendem Verbrauch. Fehlen die PV-Daten, verwendet sie die aktuelle Batterieleistung.
+Das voreingestellte Profil lernt aus lokal gespeicherten Stundenwerten der letzten 14 Tage. Bis genügend Daten vorliegen, nutzt es den geglätteten Verbrauch oder den aktuellen Messwert. [Tagesprofil und Datenschutz](reference.md#household-demand-and-privacy)
 
 ## 4. Karte hinzufügen
 
-Lade die Seite neu. Wähle **Dashboard bearbeiten → Karte hinzufügen → Battery SoC Forecast** und den Hauptsensor mit dem Ladestand in Prozent. Ziehe über die Kurve, um den Wert zu einer bestimmten Uhrzeit zu sehen.
+Lade die Seite neu. Wähle **Dashboard bearbeiten → Karte hinzufügen → Battery Forecast** und den Hauptsensor mit dem Ladestand in Prozent. Ziehe über die Kurve, um den Wert zu einer bestimmten Uhrzeit zu sehen.
 
-[Manuelle Installation](reference.md#manual-installation) · [Karten-YAML](reference.md#dashboard-card) · [Beispiel für Automationen](reference.md#sensors-and-automation)
+[Manuelle Installation](reference.md#manual-installation) · [Karten-YAML](reference.md#dashboard-card) · [Reservewarnungen](reference.md#reserve-alerts)
+
+Ab Version 0.2.0 gilt die Lizenz [GPL-3.0-only](../LICENSE).

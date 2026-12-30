@@ -5,7 +5,7 @@ from datetime import timedelta
 from homeassistant.const import Platform
 
 DOMAIN = "battery_soc_forecast"
-NAME = "Battery SoC Forecast"
+NAME = "Battery Forecast"
 PLATFORMS = (Platform.SENSOR,)
 
 STEP = timedelta(minutes=15)
@@ -22,6 +22,7 @@ DISCHARGE = "discharge_w_entity"
 CHARGE = "charge_w_entity"
 PV = "pv_forecast_entity"
 LOAD = "load_entity"
+LOAD_METHOD = "load_method"
 CAPACITY = "battery_max_kwh"
 MIN_SOC = "min_soc"
 MAX_SOC = "max_soc"

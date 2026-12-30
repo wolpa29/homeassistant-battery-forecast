@@ -21,7 +21,7 @@ from custom_components.battery_soc_forecast.diagnostics import (
 from custom_components.battery_soc_forecast.sensor import ISSUES
 
 ROOT = Path(__file__).resolve().parents[1]
-MAIN = f"sensor.{DOMAIN}"
+MAIN = "sensor.battery_forecast"
 NOW = datetime(2026, 6, 1, 10, tzinfo=UTC)
 DATA = {
     "battery_soc_entity": "sensor.actual",
@@ -44,7 +44,7 @@ def test_core_lifecycle(tmp_path):
     asyncio.run(run(tmp_path))
 
 
-async def run(path):
+async def run(path, scenario=None):
     hass = core.HomeAssistant(str(path))
     loader.async_setup(hass)
     hass.config.skip_pip = True
@@ -57,7 +57,7 @@ async def run(path):
         await hass.config.async_set_time_zone("Europe/Vienna")
         await hass.async_start()
         with patch.object(dt_util, "now", return_value=NOW):
-            await exercise(hass)
+            await (scenario or exercise)(hass)
     finally:
         await hass.async_stop(force=True)
 
@@ -256,5 +256,158 @@ async def migration_for_existing_configuration(hass, registry):
     assert await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
     await hass.async_block_till_done()
     assert entry.version == 2
+    assert entry.title == "Our battery"
     assert registry.async_get("sensor.legacy").unique_id == f"{entry.entry_id}_soc"
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+def test_upgrade_with_solar_and_monitoring(tmp_path):
+    """Start from existing sensor IDs, including a user-renamed timestamp."""
+    shutil.copytree(
+        ROOT / "custom_components" / DOMAIN, tmp_path / "custom_components" / DOMAIN
+    )
+    asyncio.run(run(tmp_path, solar_upgrade))
+
+
+async def solar_upgrade(hass):
+    original = "sensor.battery_soc_forecast"
+
+    def set_value(key, value, unit="W", **attrs):
+        hass.states.async_set(
+            f"sensor.{key}", str(value), {"unit_of_measurement": unit, **attrs}
+        )
+
+    def solar(n=4, status="fresh", **changes):
+        rows = [[(NOW + i * timedelta(minutes=15)).isoformat(), 0] for i in range(n)]
+        attrs = {
+            "forecast": rows,
+            "status": status,
+            "forecast_format": ["datetime", "pv_power_w"],
+        }
+        set_value("pv", 0, "kW", **(attrs | changes))
+
+    set_value("actual", 11, "%")
+    set_value("charge", 1)
+    set_value("discharge", 4000)
+    set_value("load", 4000)
+    solar()
+    entry = config_entries.ConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        minor_version=1,
+        data=DATA | SOLAR | {"use_advanced_mode": True, "max_forecast_h": 1},
+        options={},
+        title="Battery SoC Forecast",
+        unique_id=None,
+        source="user",
+        disabled_by=config_entries.ConfigEntryDisabler.USER,
+        discovery_keys={},
+        subentries_data={},
+    )
+    await hass.config_entries.async_add(entry)
+    registry = er.async_get(hass)
+    ids = {}
+    for key in [
+        "soc",
+        "full_at",
+        "empty_at",
+        "mode",
+        "status",
+        "remaining_time",
+        "forecast_end_soc",
+    ]:
+        name = {"soc": "battery_soc_forecast", "empty_at": "meine_reserve"}.get(
+            key, "old_" + key
+        )
+        ids[key] = registry.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            f"{entry.entry_id}_{key}",
+            suggested_object_id=name,
+            config_entry=entry,
+        ).entity_id
+    assert await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+    await hass.async_block_till_done()
+    assert ids["soc"] == original and not hass.states.get(MAIN)
+    assert entry.title == "Battery Forecast"
+    assert len(er.async_entries_for_config_entry(registry, entry.entry_id)) == 7
+
+    def tick(minutes):
+        # The state-change callback may run as soon as the source is set.
+        dt_util.now.return_value = NOW + timedelta(minutes=minutes)
+
+    async def read():
+        await hass.services.async_call(
+            "homeassistant", "update_entity", {"entity_id": original}, blocking=True
+        )
+        return hass.states.get(original).attributes
+
+    attrs = await read()
+    assert attrs["mode_key"] == "advanced" and attrs["load_method"] == "instant"
+    assert attrs["household_w"] == 4000 and attrs["power_issue"] == "conflicting_power"
+    assert attrs["empty_at_iso"] == "2026-06-01T12:01:30+02:00"
+    assert attrs["forecast"][1] == [attrs["empty_at_iso"], 10.0]
+    assert hass.states.get(ids["status"]).state == "conflicting_power"
+    assert attrs["status"] == "partial" and not attrs["coverage_shortened"]
+    set_value("charge", 0)
+    set_value("discharge", "unavailable")
+    attrs = await read()
+    assert (
+        attrs["mode_key"] == "advanced" and attrs["power_issue"] == "power_unavailable"
+    )
+    set_value("load", "unavailable")
+    await read()
+    assert hass.states.get(original).state == "unavailable"
+    assert hass.states.get(ids["status"]).state == "power_unavailable"
+    set_value("load", 4000)
+    solar(n=0)
+    await read()
+    assert hass.states.get(original).state == "unavailable"
+    set_value("discharge", 4000)
+    assert (await read())["status"] == "linear_fallback"
+    solar(forecast_format=["datetime", "pv_power_kw"])
+    assert (await read())["reason"] == "invalid_pv"
+    solar(valid_until=None)
+    assert (await read())["reason"] == "invalid_pv"
+    solar(status="cached")
+    attrs = await read()
+    assert attrs["reason"] == "pv_cached" and not attrs["coverage_shortened"]
+    solar(2, "cached")
+    attrs = await read()
+    assert attrs["coverage_shortened"] and attrs["pv_condition"] == "pv_cached"
+    assert attrs["reason"] == "pv_gap"
+    solar(8)
+    set_value("actual", 10, "%")
+    stamp = (await read())["empty_at_iso"]
+    assert stamp == "2026-06-01T12:00:00+02:00"
+    for m in (5, 10):
+        tick(m)
+        attrs = await read()
+        assert attrs["empty_at_iso"] == stamp and attrs["remaining_time"] == 0
+        assert hass.states.get(ids["empty_at"]).state == NOW.isoformat()
+    tick(11)
+    set_value("actual", 15, "%")
+    assert (await read())["empty_at_iso"] != stamp
+    tick(12)
+    set_value("actual", 10, "%")
+    assert (await read())["empty_at_iso"] == "2026-06-01T12:12:00+02:00"
+    tick(13)
+    set_value("actual", 100, "%")
+    set_value("load", 0)
+    full = (await read())["full_at_iso"]
+    assert full == "2026-06-01T12:13:00+02:00"
+    tick(14)
+    assert (await read())["full_at_iso"] == full
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    for k, id_ in ids.items():
+        assert registry.async_get(id_).unique_id == f"{entry.entry_id}_{k}"
+    for field in ("battery_max_kwh", "update_interval"):
+        current = entry.data
+        hass.config_entries.async_update_entry(
+            entry, data=dict(current) | {field: None}
+        )
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        assert hass.states.get(ids["status"]).state == "invalid_settings"
+        hass.config_entries.async_update_entry(entry, data=current)
+    assert await hass.config_entries.async_remove(entry.entry_id)

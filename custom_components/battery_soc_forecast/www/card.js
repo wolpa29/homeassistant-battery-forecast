@@ -1,110 +1,141 @@
-/** Battery SoC Forecast · standalone dashboard card. No network or device actions. */
+/** Battery Forecast · standalone dashboard card. No network or device actions. */
 (() => {
   const tag = "battery-soc-forecast-card";
-  const cardName = "Battery SoC Forecast";
+  const editorTag = tag + "-editor";
+  const cardName = "Battery Forecast";
   const cardDescription = document.documentElement.lang.startsWith("de")
     ? "Ladestand, Reserve und voraussichtliche Ladezeiten."
     : "State of charge, reserve and forecast times.";
-  const optional = [];
-  const labels = { entity: ["Ladestand mit Prognose", "State of charge with forecast"] };
-  function defaults(hass) {
-    return {
-      entity:
-        Object.values(hass.states).find(
-          (s) =>
-            s.entity_id.startsWith("sensor.") &&
-            s.attributes.forecast &&
-            s.attributes.min_soc_limit !== undefined,
-        )?.entity_id || "sensor.battery_soc_forecast",
-    };
+  const sensorId = /^sensor\.[a-z0-9_]+$/;
+  const defaultIds = ["sensor.battery_forecast", "sensor.battery_soc_forecast"];
+  const HOUR = 3600000;
+  const valid = (value) =>
+    (typeof value === "number" || (typeof value === "string" && value.trim() !== "")) &&
+    Number.isFinite(Number(value));
+  const percent = (value) => valid(value) && value >= 0 && value <= 100;
+  const offline = (s) => !s || s.state === "unavailable" || s.state === "unknown";
+
+  // The PV power sensor also has a forecast array. A valid charge curve must
+  // have percent units, both configured limits and increasing timestamps.
+  function points(entity) {
+    const attrs = entity?.attributes;
+    if (
+      attrs?.unit_of_measurement !== "%" || !percent(entity.state) ||
+      !percent(attrs.min_soc_limit) || !percent(attrs.max_soc_limit) ||
+      Number(attrs.min_soc_limit) >= Number(attrs.max_soc_limit) ||
+      !Array.isArray(attrs.forecast) || attrs.forecast.length < 2
+    ) return [];
+    const result = [];
+    for (const row of attrs.forecast) {
+      if (!Array.isArray(row) || row.length !== 2 ||
+          typeof row[0] !== "string" || !percent(row[1])) return [];
+      const stamp = Date.parse(row[0]);
+      if (!Number.isFinite(stamp) || stamp <= result.at(-1)?.[0]) return [];
+      result.push([stamp, Number(row[1])]);
+    }
+    return result;
   }
-  function describe({ attrs, entity, t, when, number, now, stat }) {
-    const rows = points(attrs.forecast);
-    if (rows.at(-1)?.[0] <= now) rows.length = 0;
+  const candidates = (hass) => Object.values(hass.states)
+    .filter((s) => sensorId.test(s.entity_id) && points(s).length);
+  function defaults(hass) {
+    const sensors = candidates(hass);
+    const entity = defaultIds.find((id) => sensors.some((s) => s.entity_id === id)) ||
+      sensors[0]?.entity_id || defaultIds.find((id) => hass.states[id] && offline(hass.states[id]));
+    return { entity: entity || defaultIds[0] };
+  }
+  function describe({ attrs, entity, rows, t, when, number, now, stat }) {
     const minimum = Number(attrs.min_soc_limit);
+    const maximum = Number(attrs.max_soc_limit);
+    const end = rows.at(-1)?.[0];
+    const elapsed = end <= now;
+    // A linear projection ends exactly at the limit. The actual battery may
+    // slow down before reaching it, so do not claim a new measurement.
+    const ended = elapsed && attrs.mode_key === "linear" &&
+      [attrs.full_at_iso, attrs.empty_at_iso].some((stamp) => Date.parse(stamp) === end);
     const modes = {
       advanced: t("PV und Verbrauch", "Solar and load"),
       linear: t("Linear", "Linear"),
-      full: t("Voll", "Full"),
+      full: maximum < 100 ? t("Ladegrenze erreicht", "At charge limit") : t("Voll", "Full"),
       idle: t("Ruhezustand", "Idle"),
       empty: t("Reserve erreicht", "At reserve"),
     };
-    const warnings = {
-      linear_fallback: t("Ersatzprognose", "Fallback"),
-      partial: t("Verkürzt", "Partial"),
-    };
-    const warning = warnings[attrs.status];
+    const shortened = attrs.coverage_shortened ?? (attrs.reason === "pv_gap");
+    const warning = attrs.status === "linear_fallback" ? t("Ersatzprognose", "Fallback") :
+      shortened ? t("Verkürzt", "Shortened") : null;
+    // A cached forecast can independently end early at a gap.
     const reason = {
       pv_cached: t("PV gespeichert", "Cached PV"),
-      pv_partial: t("PV verkürzt", "Partial PV"),
+      pv_partial: t("PV eingeschränkt", "Partial PV"),
       invalid_load: t("Verbrauch fehlt", "Load missing"),
       pv_gap: t("PV-Lücke", "PV gap"),
       invalid_pv: t("PV ungültig", "Invalid PV"),
       pv_expired: t("PV abgelaufen", "Expired PV"),
       pv_unavailable: t("PV fehlt", "PV missing"),
-    }[attrs.reason];
+    }[attrs.pv_condition || attrs.reason];
     const mode = modes[attrs.mode_key] || t("Prognose", "Forecast");
-    const status = [
-      warning || mode,
-      reason || (!warning ? when(Date.parse(attrs.generated_at)) : mode),
-    ].join(" · ");
-    const event = (stamp) => {
-      const time = Date.parse(stamp);
-      return time <= now && time >= rows[0]?.[0] ? t("Jetzt", "Now") : when(time);
-    };
+    const generated = when(rows[0]?.[0]);
+    const status = elapsed ? [
+      ended ? t("Prognoseende erreicht", "Forecast ended") : t("Prognose abgelaufen", "Forecast expired"),
+      when(end),
+    ] : [warning || (reason ? null : mode), reason, generated];
+    const powerIssue = {
+      conflicting_power: t("Laden und Entladen gleichzeitig gemeldet", "Conflicting battery readings"),
+      power_unavailable: t("Batterieleistung fehlt", "Battery power unavailable"),
+      invalid_power: t("Batterieleistung ungültig", "Invalid battery power"),
+    }[attrs.power_issue];
+    const method = {
+      instant: t("Messwert", "Live"),
+      smoothed: t("Geglättet", "Smoothed"),
+      profile: t("Profil", "Profile"),
+    }[attrs.load_method];
+    const hint = (title, text) =>
+      `<div class="hint"><span>${html(title)}</span><span>${html(text)}</span></div>`;
+    const load = attrs.mode_key === "advanced" && valid(attrs.household_w) && attrs.household_w >= 0
+      ? hint([t("Hauslast", "Home load"), method].filter(Boolean).join(" · "), number(attrs.household_w, 0) + " W")
+      : "";
     return {
       title: t("Batteriespeicher", "Battery storage"),
       unit: "%",
       value: number(entity?.state),
-      status,
-      warning: warning || reason,
+      status: status.filter(Boolean).join(" · "),
+      warning: warning || reason || powerIssue || (elapsed && !ended),
       rows,
       minimum,
-      scale: () => 100,
+      maximum,
       ranges: rows.length && rows.at(-1)[0] - rows[0][0] > 24 * HOUR ? [12, 24] : [6, 12],
       initial: 24,
       legend:
         `<span><i></i>${t("Ladestand", "Charge level")}</span>` +
         (minimum > 0
           ? `<span><i class="dashed"></i>${t("Reserve", "Reserve")} ${number(minimum)} %</span>`
+          : "") +
+        (maximum < 100
+          ? `<span><i class="dashed limit"></i>${t("Ladegrenze", "Charge limit")} ${number(maximum)} %</span>`
           : ""),
       footer:
         stat(
-          Number(attrs.max_soc_limit) < 100 ? t("Ladelimit", "Charge limit") : t("Voll um", "Full at"),
-          event(attrs.full_at_iso),
+          maximum < 100 ? t("Ladegrenze um", "Limit at") : t("Voll um", "Full at"),
+          when(Date.parse(attrs.full_at_iso)),
         ) +
-        stat(t("Reserve um", "Reserve at"), event(attrs.empty_at_iso)) +
-        stat(t("Am Ende", "End level"), number(attrs.forecast_end_soc), "%"),
-      note: rows.length
-        ? `<div class="hint"><span>${t("Prognose bis", "Forecast until")}</span><span>${html(when(rows.at(-1)[0]))}</span></div>`
-        : "",
-      tooltip: () => "",
-      colors: `ha-card {--accent:#159e83;--ink:#0b8069;--reference:#8394a6}
-        ha-card.dark {--accent:#48d5b1;--ink:#5fe0bc;--reference:#9eb0c4}`,
+        stat(t("Reserve um", "Reserve at"), when(Date.parse(attrs.empty_at_iso))) +
+        stat(t("Am Ende", "End level"), number(rows.at(-1)?.[1]), "%"),
+      note: `<div class="summary">${load}${
+        elapsed ? hint(t("Neue Messung ausstehend", "Awaiting update"), t("Stand ", "As of ") + generated)
+                : hint(t("Prognose bis", "Forecast until"), when(end))
+      }${powerIssue ? `<div class="issue">${html(powerIssue)}</div>` : ""}</div>`,
+      colors: `ha-card {--accent:#159e83;--ink:#0b8069;--reference:#8394a6;--limit:#5689b7}
+        ha-card.dark {--accent:#48d5b1;--ink:#5fe0bc;--reference:#9eb0c4;--limit:#7abdf7}`,
       icon: `<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
         <rect x="2.5" y="7" width="21" height="14" rx="3.1"/><path d="M26 12.4v3.2"/>
-        <path d="M14.4 9.1 9 15h3.5l-.8 4 5.3-6h-3.4z" stroke-width=".8" fill="currentColor" stroke-linejoin="round"/></svg>`,
+        <path d="M6 17C9.4 17 9.4 11 12.7 11H15C17 11 17.4 15 20 15"/></svg>`,
     };
   }
-  const HOUR = 3600000;
-  const valid = (value) => value !== null && value !== "" && Number.isFinite(Number(value));
   const html = (text) =>
     String(text ?? "").replace(
       /[&<>"']/g,
       (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char],
     );
   const localeDE = () => (document.documentElement.lang || navigator.language).startsWith("de");
-  function points(rows, divisor = 1) {
-    if (!Array.isArray(rows)) return [];
-    const result = [];
-    for (const row of rows) {
-      if (!Array.isArray(row) || !valid(row[1])) return [];
-      const stamp = Date.parse(row[0]);
-      if (!Number.isFinite(stamp) || stamp <= result.at(-1)?.[0]) return [];
-      result.push([stamp, Number(row[1]) / divisor]);
-    }
-    return result;
-  }
 
   const css = `
     :host {display:block; min-width:0; color:var(--primary-text-color,#202931); container-type:inline-size}
@@ -122,7 +153,8 @@
       background:color-mix(in srgb,var(--accent) 15%,transparent);color:var(--ink)}
     .icon svg {width:26px;height:26px}
     .title {flex-direction:column;align-items:start;gap:3px;flex:auto;min-width:0}
-    .name,.sub,.hint span,.label,.stat strong {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:100%}
+    .name,.label,.stat strong {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:100%}
+    .sub {overflow-wrap:anywhere}
     .name {font-size:16px;letter-spacing:-.25px;font-weight:600}
     .sub,.key,.label,.hint {font-size:12px;color:var(--muted)}
     .sub::before {content:"";display:inline-block;vertical-align:2px;width:6px;height:6px;border-radius:50%;
@@ -150,13 +182,16 @@
     .key span {display:flex;align-items:center;gap:5px}
     i {display:inline-block;width:15px;border-top:solid 3px var(--accent);border-radius:2px}
     .dashed {border-top:2px dashed var(--reference)}
+    .dashed.limit {border-color:var(--limit)}
     .foot {align-items:stretch;border-top:1px solid var(--soft);padding-top:15px;gap:5px}
     .stat {min-width:0;text-align:start}
     .stat strong,.label {display:block}
     .stat strong {font-size:clamp(15px,4cqw,19px);font-weight:570;letter-spacing:-.3px;margin-top:3px}
     .stat small {font-size:12px;font-weight:450;color:var(--muted);letter-spacing:0}
-    .hint {gap:10px;color:inherit;font-size:12px;margin:14px 0 -4px;padding-top:12px;border-top:1px solid var(--soft)}
-    .hint span:last-child {color:var(--muted);flex-shrink:0;max-width:55%}
+    .summary {display:grid;gap:6px;margin:14px 0 -4px;padding-top:12px;border-top:1px solid var(--soft)}
+    .hint {gap:10px}
+    .hint span:last-child {white-space:nowrap}
+    .issue {color:var(--warn);font-size:12px}
     .empty {display:grid;place-content:center;min-height:160px;color:var(--muted);padding:0 12px;text-align:center}
     @container (max-width:365px) {
       ha-card {padding:15px}
@@ -166,25 +201,78 @@
       .value small {font-size:16px}
     }
     @container (max-width:288px) {
+      .head {gap:7px}
+      .icon {width:34px;height:34px;border-radius:11px}
+      .name {font-size:15px}
       .reading,.foot {flex-wrap:wrap;gap:12px}
       .stat {min-width:40%}
       .key {margin-bottom:12px}
     }
   `;
 
+  // A domain-only entity selector would also list the PV source and all the
+  // battery's auxiliary sensors. Use the same validation as the card itself.
+  class ForecastEditor extends HTMLElement {
+    constructor() {
+      super();
+      const root = this.attachShadow({ mode: "open" });
+      root.innerHTML = `<style>
+        :host,label{display:grid;gap:8px;color:var(--primary-text-color);font-size:14px}
+        :host{gap:16px}
+        select,input{font:inherit;color:inherit;border:1px solid var(--divider-color,#8886);
+          border-radius:11px;padding:11px 12px;min-width:0;background:var(--card-background-color,#fff)}
+        label{min-width:0}
+      </style>
+      <label><span></span><select required data-key="entity"></select></label>
+      <label><span></span><input type="text" data-key="name"></label>`;
+      this.select = root.querySelector("select");
+      this.titleInput = root.querySelector("input");
+      root.addEventListener("change", ({ target }) => {
+        const key = target.dataset.key;
+        const config = { ...this.config };
+        if (target.value) config[key] = target.value;
+        else delete config[key];
+        this.setConfig(config);
+        this.dispatchEvent(new CustomEvent("config-changed", {
+          detail: { config }, bubbles: true, composed: true,
+        }));
+      });
+    }
+    setConfig(config) {
+      this.config = { ...config };
+      if (this.titleInput.value !== (config.name ?? "")) this.titleInput.value = config.name ?? "";
+      this.select.value = config.entity || "";
+      if (this.select.selectedIndex < 0) this.select.selectedIndex = 0;
+    }
+    set hass(hass) {
+      const lang = hass.locale?.language || hass.language || navigator.language;
+      const t = (de, en) => lang.startsWith("de") ? de : en;
+      const options = candidates(hass).map((s) => [
+        s.entity_id, s.attributes.friendly_name || s.entity_id,
+      ]);
+      const signature = JSON.stringify([lang, options]);
+      if (signature === this.signature) return;
+      this.signature = signature;
+      this.select.previousElementSibling.textContent = t("Ladestand mit Prognose", "Charge level with forecast");
+      this.titleInput.previousElementSibling.textContent = t("Titel", "Title");
+      this.titleInput.placeholder = t("Optional", "Optional");
+      const empty = new Option(options.length
+        ? t("Prognosesensor auswählen", "Choose a forecast sensor")
+        : t("Keine Batterieprognose verfügbar", "No battery forecast available"), "");
+      empty.disabled = true;
+      this.select.replaceChildren(empty, ...options.map(([id, name]) =>
+        new Option(name === id ? id : name + " · " + id, id)));
+      this.select.value = this.config?.entity || "";
+      if (this.select.selectedIndex < 0) this.select.selectedIndex = 0;
+    }
+  }
+
   class ForecastCard extends HTMLElement {
     static getStubConfig(hass) {
       return defaults(hass);
     }
-    static getConfigForm() {
-      return {
-        schema: [
-          { name: "entity", required: true, selector: { entity: { domain: "sensor" } } },
-          ...optional.map((name) => ({ name, selector: { entity: { domain: "sensor" } } })),
-          { name: "name", selector: { text: {} } },
-        ],
-        computeLabel: ({ name }) => labels[name]?.[localeDE() ? 0 : 1],
-      };
+    static getConfigElement() {
+      return document.createElement(editorTag);
     }
     getGridOptions() {
       return { columns: 12, min_columns: 6, rows: "auto" };
@@ -195,6 +283,8 @@
     constructor() {
       super();
       this.attachShadow({ mode: "open" });
+      // Establish the block width before draw() checks visibility.
+      this.shadowRoot.innerHTML = "<style>:host{display:block}</style>";
       this.resize = new ResizeObserver(() => this.draw());
     }
     connectedCallback() {
@@ -203,9 +293,10 @@
     }
     disconnectedCallback() {
       this.resize.disconnect();
+      clearTimeout(this.expiry);
     }
     setConfig(config) {
-      if (!/^sensor\.[a-z0-9_]+$/.test(config.entity || "")) {
+      if (typeof config?.entity !== "string" || !sensorId.test(config.entity)) {
         throw new Error(localeDE() ? "Prognosesensor auswählen" : "Choose the forecast sensor");
       }
       this.config = { ...config };
@@ -213,14 +304,13 @@
       this.draw();
     }
     set hass(hass) {
-      const keys = ["entity", ...optional];
       const next = [
         hass.locale?.language,
         hass.locale?.time_zone,
         hass.config?.time_zone,
         hass.themes?.darkMode,
         Math.floor(Date.now() / 60000),
-        ...keys.map((k) => hass.states[this.config?.[k]]),
+        hass.states[this.config?.entity],
       ];
       this._hass = hass;
       if (next.some((value, i) => value !== this.inputs?.[i])) {
@@ -237,12 +327,17 @@
       const lang = hass.locale?.language || hass.language || navigator.language;
       const t = (de, en) => (lang.startsWith("de") ? de : en);
       const zone = hass.locale?.time_zone === "local" ? undefined : hass.config?.time_zone;
-      const clock = new Intl.DateTimeFormat(lang, {
+      const timeFormat = {
         timeZone: zone,
         hour: "2-digit",
         minute: "2-digit",
         hourCycle: "h23",
-      });
+      };
+      const entity = hass.states[config.entity],
+        attrs = entity?.attributes || {};
+      const rows = points(entity);
+      if (rows.length && rows.at(-1)[0] - rows[0][0] < 60000) timeFormat.second = "2-digit";
+      const clock = new Intl.DateTimeFormat(lang, timeFormat);
       const day = new Intl.DateTimeFormat(lang, { timeZone: zone, weekday: "short" });
       const calendar = new Intl.DateTimeFormat("sv-SE", {
         timeZone: zone,
@@ -264,24 +359,27 @@
         unit = "",
       ) => `<div class="stat"><span class="label">${html(title)}</span>
         <strong>${html(value)}${value !== "—" && unit ? ` <small>${html(unit)}</small>` : ""}</strong></div>`;
-      const entity = hass.states[config.entity],
-        attrs = entity?.attributes || {};
-      const model = describe({ attrs, entity, hass, config, t, when, number, now, stat, calendar });
-      const { title, rows, status, warning, icon, unit, value, footer, note, legend, colors } = model;
-      const available = rows.length > 1 && valid(entity?.state);
+      const model = describe({ attrs, entity, rows, t, when, number, now, stat });
+      const { title, status, warning, icon, unit, value, footer, note, legend, colors } = model;
+      const available = rows.length > 1;
+      clearTimeout(this.expiry);
+      // Repaint even when the last estimate ends between two HA events.
+      if (available && rows.at(-1)[0] > now) {
+        this.expiry = setTimeout(() => this.draw(), Math.min(7 * 24 * HOUR, rows.at(-1)[0] - now + 1));
+      }
       const duration = available ? (rows.at(-1)[0] - rows[0][0]) / HOUR : 0;
       const ranges = model.ranges.filter((h) => h < duration - 0.25);
       ranges.push(duration);
       const selected = Math.min(this.range || model.initial, duration);
       const hours = ranges.find((h) => h >= selected - 0.01) || duration;
-      const message = entity
+      const message = entity && offline(entity)
         ? t(
-            "Noch keine gültige Prognose. Prüfe die Datenquellen.",
-            "No valid forecast yet. Check the inputs.",
+            "Warte auf Messwerte für die Batterieprognose.",
+            "Waiting for battery forecast readings.",
           )
         : t(
-            "Bitte den Prognosesensor in der Karte auswählen.",
-            "Select a forecast sensor in the card settings.",
+            "Wähle den Ladestand mit Prognose in % aus Battery Forecast.",
+            "Select the charge level with forecast in % from Battery Forecast.",
           );
       root.innerHTML = `<style>${css}${colors}</style>
         <ha-card class="${hass.themes?.darkMode ? "dark" : ""} ${!available || warning ? "warning" : ""}">
@@ -321,13 +419,13 @@
             this.draw();
           }),
       );
-      if (available) this.chart(model, hours, number, when, clock, day, t);
+      if (available) this.chart(model, hours, number, when, clock, day);
       if (focused) root.querySelector(`[data-focus="${focused}"]`)?.focus({ preventScroll: true });
     }
 
-    chart(model, hours, number, when, clock, day, t) {
+    chart(model, hours, number, when, clock, day) {
       const plot = this.shadowRoot.querySelector(".plot");
-      const { rows, reference, unit, minimum, tooltip } = model;
+      const { rows, unit, minimum, maximum } = model;
       const start = rows[0][0],
         end = start + HOUR * hours;
       const visible = rows.filter((r) => r[0] <= end);
@@ -343,18 +441,16 @@
       const last = width - 37,
         top = 11,
         bottom = height - 25;
-      const max = model.scale(visible);
+      const max = 100;
       const x = (time) => 5 + ((time - start) / (end - start)) * (last - 5);
       const y = (n) => bottom - (n / max) * (bottom - top);
-      const coords = (r, k) => `${x(r[0]).toFixed(1)} ${y(r[k]).toFixed(1)}`;
-      const curve = (k) => visible.map((r, i) => (i ? "L" : "M") + coords(r, k)).join("");
-      const line = curve(1);
-      const ticks = width < 330 || (hours > 24 && width < 380) ? 3 : 4;
+      const line = visible.map(([time, value], i) =>
+        `${i ? "L" : "M"}${x(time).toFixed(1)} ${y(value).toFixed(1)}`).join("");
+      const ticks = hours < 0.1 ? 1 : width < 260 ? 2 : width < 330 || (hours > 24 && width < 380) ? 3 : 4;
       const extras = [];
-      if (reference)
-        extras.push(
-          `<path d="${curve(2)}" fill="none" stroke="var(--reference)" stroke-width="1.7" stroke-dasharray="4 4"/>`,
-        );
+      if (maximum < 100)
+        extras.push(`<line x1="5" x2="${last}" y1="${y(maximum)}" y2="${y(maximum)}"
+        stroke="var(--limit)" stroke-width="1.5" stroke-dasharray="5 4"/>`);
       if (minimum > 0)
         extras.push(`<line x1="5" x2="${last}" y1="${y(minimum)}" y2="${y(minimum)}"
         stroke="var(--reference)" stroke-width="1.5" stroke-dasharray="4 4"/>`);
@@ -370,7 +466,8 @@
           .join("")}
         ${Array.from({ length: ticks + 1 }, (_, i) => {
           const time = start + ((end - start) * i) / ticks;
-          return `<text x="${i ? (i === ticks && hours > 24 ? width : x(time)) : 0}" y="${height - 3}" text-anchor="${i ? (i === ticks && hours > 24 ? "end" : "middle") : "start"}">${i === 0 ? t("Jetzt", "Now") : hours > 48 ? day.format(time) : hours > 24 ? when(time) : clock.format(time)}</text>`;
+          const label = hours > 48 ? day.format(time) : hours > 24 ? when(time) : clock.format(time);
+          return `<text x="${i ? (i === ticks && hours > 24 ? width : x(time)) : 0}" y="${height - 3}" text-anchor="${i ? (i === ticks && hours > 24 ? "end" : "middle") : "start"}">${label}</text>`;
         }).join("")}
         <path d="${line}L${x(visible.at(-1)[0])} ${bottom}L5 ${bottom}Z" fill="url(#wash)"/>
         ${extras.join("")}
@@ -387,12 +484,11 @@
         index = Math.max(0, Math.min(visible.length - 1, i));
         const row = visible[index];
         const description = `${when(row[0])} · ${number(row[1], 2)} ${unit}`;
-        const detail = tooltip(row);
         plot.setAttribute("aria-valuenow", index);
-        plot.setAttribute("aria-valuetext", description + (detail ? " · " + detail : ""));
+        plot.setAttribute("aria-valuetext", description);
         if (!active) return;
         const left = x(row[0]);
-        tip.innerHTML = html(description) + (detail ? "<br>" + html(detail) : "");
+        tip.textContent = description;
         tip.style.display = guide.style.display = "block";
         tip.style.left = Math.max(0, Math.min(left + 9, width - tip.offsetWidth)) + "px";
         if (left > width * 0.55) tip.style.left = Math.max(0, left - tip.offsetWidth - 9) + "px";
@@ -426,6 +522,7 @@
       show(0, false);
     }
   }
+  if (!customElements.get(editorTag)) customElements.define(editorTag, ForecastEditor);
   if (!customElements.get(tag)) {
     customElements.define(tag, ForecastCard);
     window.customCards = window.customCards || [];

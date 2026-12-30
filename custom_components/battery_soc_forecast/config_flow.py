@@ -1,4 +1,4 @@
-"""Two-step native configuration, shared by new and existing batteries."""
+"""Native configuration shared by new and existing batteries."""
 
 from math import isfinite
 from typing import Any
@@ -12,6 +12,8 @@ from homeassistant.config_entries import (
 from homeassistant.const import (
     ATTR_UNIT_OF_MEASUREMENT,
     PERCENTAGE,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     UnitOfEnergy,
     UnitOfPower,
     UnitOfTime,
@@ -19,6 +21,7 @@ from homeassistant.const import (
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
+from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import PowerConverter
 
 from .const import (
@@ -28,7 +31,6 @@ from .const import (
     CHARGE,
     CHARGE_EFF,
     CHARGE_LIMIT,
-    DEFAULT_CAPACITY_KWH,
     DEFAULT_HORIZON_H,
     DEFAULT_INTERVAL_S,
     DEFAULT_MAX_SOC,
@@ -40,6 +42,7 @@ from .const import (
     HORIZON,
     INTERVAL,
     LOAD,
+    LOAD_METHOD,
     MAX_HOURS,
     MAX_SOC,
     MIN_SOC,
@@ -48,6 +51,7 @@ from .const import (
     SOC,
     SOLAR_SOURCES,
 )
+from .forecast import InvalidInput, validate_pv
 
 
 def _box(
@@ -86,9 +90,7 @@ BATTERY = vol.Schema(
         vol.Required(SOC): _meter(True),
         vol.Required(CHARGE): _meter(),
         vol.Required(DISCHARGE): _meter(),
-        vol.Required(CAPACITY, default=DEFAULT_CAPACITY_KWH): _box(
-            0.1, 1000, UnitOfEnergy.KILO_WATT_HOUR, 0.1
-        ),
+        vol.Required(CAPACITY): _box(0.1, 1000, UnitOfEnergy.KILO_WATT_HOUR, 0.1),
         vol.Required(MIN_SOC, default=DEFAULT_MIN_SOC): _box(0, 100, PERCENTAGE, 0.1),
         vol.Required(MAX_SOC, default=DEFAULT_MAX_SOC): _box(0, 100, PERCENTAGE, 0.1),
         vol.Required(HORIZON, default=DEFAULT_HORIZON_H): _box(
@@ -107,6 +109,13 @@ SOLAR = vol.Schema(
             selector.EntitySelectorConfig(domain="sensor")
         ),
         vol.Required(LOAD): _meter(),
+        vol.Required(LOAD_METHOD, default="profile"): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=["profile", "smoothed", "instant"],
+                translation_key=LOAD_METHOD,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        ),
         vol.Required(CHARGE_EFF, default=100): _box(1, 100, PERCENTAGE, 0.1),
         vol.Required(DISCHARGE_EFF, default=100): _box(1, 100, PERCENTAGE, 0.1),
         vol.Required(CHARGE_LIMIT, default=0): _box(0, 1_000_000, UnitOfPower.WATT),
@@ -120,6 +129,26 @@ class BatteryFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 2
     _battery: dict[str, Any]
+    _pending_solar: dict[str, Any] | None = None
+
+    @callback
+    def _suggest_total(self) -> str | None:
+        """Only suggest a complete site when it is unambiguous and usable."""
+        totals = [
+            s
+            for s in self.hass.states.async_all("sensor")
+            if s.attributes.get("pv_array_id") == "total"
+        ]
+        if len(totals) != 1:
+            return None
+        source = totals[0]
+        if (
+            source.state in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+            or source.attributes.get("restored")
+            or self._validate_sources({PV: source.entity_id}, (PV,))
+        ):
+            return None
+        return source.entity_id
 
     @callback
     def _validate_sources(
@@ -154,10 +183,16 @@ class BatteryFlow(ConfigFlow, domain=DOMAIN):
                     errors[key] = "percent_unit" if key == SOC else "power_unit"
             elif (
                 source
-                and source.state not in ("unavailable", "unknown")
-                and "forecast" not in source.attributes
+                and source.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+                and not source.attributes.get("restored")
             ):
-                errors[key] = "missing_curve"
+                if "forecast" not in source.attributes:
+                    errors[key] = "missing_curve"
+                    continue
+                try:
+                    validate_pv(source.attributes, dt_util.DEFAULT_TIME_ZONE)
+                except InvalidInput:
+                    errors[key] = "invalid_curve"
         return errors
 
     async def async_step_user(
@@ -197,7 +232,34 @@ class BatteryFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_solar(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        return await self._solar(user_input, check_array=True)
+
+    async def async_step_confirm_array(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """An individual array is intentional for some batteries."""
+        assert self._pending_solar is not None
+        entity_id = self._pending_solar[PV]
+        source = self.hass.states.get(entity_id)
+        name = source.attributes.get("pv_array_name") if source else None
+        return self.async_show_menu(
+            step_id="confirm_array",
+            menu_options=["solar", "keep_array"],
+            description_placeholders={"array": str(name or entity_id)},
+        )
+
+    async def async_step_keep_array(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Validate all inputs again in case a sensor changed while the menu was open."""
+        return await self._solar(self._pending_solar, check_array=False)
+
+    async def _solar(
+        self, user_input: dict[str, Any] | None, *, check_array: bool
+    ) -> ConfigFlowResult:
         errors = {}
+        suggestions = user_input if user_input is not None else self._pending_solar
+        self._pending_solar = None
         if user_input is not None:
             data = self._battery | user_input
             errors = self._validate_sources(data, BASIC_SOURCES + SOLAR_SOURCES)
@@ -211,8 +273,23 @@ class BatteryFlow(ConfigFlow, domain=DOMAIN):
             ):
                 errors["base"] = "invalid_number"
             if not errors:
+                source = self.hass.states.get(data[PV])
+                attrs = source.attributes if source else {}
+                count = attrs.get("pv_array_count")
+                if (
+                    check_array
+                    and isinstance(count, int)
+                    and count > 1
+                    and attrs.get("pv_array_id") not in (None, "total")
+                    and (
+                        self.source != SOURCE_RECONFIGURE
+                        or self._get_reconfigure_entry().data.get(PV) != data[PV]
+                    )
+                ):
+                    self._pending_solar = {**user_input, PV: data[PV]}
+                    return await self.async_step_confirm_array()
                 return self._finish(data)
-        return self._form("solar", SOLAR, user_input, errors)
+        return self._form("solar", SOLAR, suggestions, errors)
 
     @callback
     def _form(
@@ -225,8 +302,24 @@ class BatteryFlow(ConfigFlow, domain=DOMAIN):
         values = data
         if values is None and self.source == SOURCE_RECONFIGURE:
             values = {
-                k: v for k, v in self._get_reconfigure_entry().data.items() if v != ""
+                k: v
+                for k, v in self._get_reconfigure_entry().data.items()
+                if v not in (None, "")
             }
+        if step == "solar":
+            values = values or {}
+            if not values.get(PV) and (total := self._suggest_total()):
+                values = {**values, PV: total}
+            # Suggested values populate the UI only. Clients can omit unchanged
+            # fields, so preserve the selected method, efficiencies and caps too.
+            schema = vol.Schema(
+                {
+                    vol.Required(key.schema, default=values[key.schema])
+                    if key.default is not vol.UNDEFINED and key.schema in values
+                    else key: field
+                    for key, field in schema.schema.items()
+                }
+            )
         return self.async_show_form(
             step_id=step,
             data_schema=self.add_suggested_values_to_schema(schema, values),

@@ -61,6 +61,24 @@ def curve(rows: object, zone: tzinfo, reason: str) -> dict[datetime, float]:
     return result
 
 
+def validate_pv(attrs: Mapping[str, object], zone: tzinfo) -> dict[datetime, float]:
+    """Validate the curve's own unit, independently of HA display conversions."""
+    if attrs.get("interval_minutes", 15) != 15:
+        raise InvalidInput("invalid_pv")
+    if "forecast_format" in attrs:
+        fmt = attrs["forecast_format"]
+        if not isinstance(fmt, (tuple, list)) or tuple(fmt) != (
+            "datetime",
+            "pv_power_w",
+        ):
+            raise InvalidInput("invalid_pv")
+    elif attrs.get("unit_of_measurement", "W") != "W":
+        # Old integrations publish pairs without metadata. Only assume watts
+        # for those when the sensor does not explicitly say otherwise.
+        raise InvalidInput("invalid_pv")
+    return curve(attrs.get("forecast"), zone, "invalid_pv")
+
+
 @dataclass(frozen=True, slots=True)
 class Model:
     """Usable energy limits and the optional AC-side simulation parameters."""
@@ -99,17 +117,24 @@ class Model:
 
 @dataclass(frozen=True, slots=True)
 class Series:
-    """Validated PV intervals and current household demand, in watts."""
+    """PV power and household demand by UTC interval, in watts."""
 
     pv: Mapping[datetime, float]
     household_w: float
     valid_until: datetime | None = None
     degraded: str | None = None
+    load_by_slot: Mapping[datetime, float] | None = None
+    load_method: str = "instant"
 
     def power_at(self, slot: datetime) -> float:
         if slot not in self.pv or (self.valid_until and slot >= self.valid_until):
             raise InvalidInput("pv_gap")
-        power = self.pv[slot] - self.household_w
+        demand = (
+            self.load_by_slot.get(slot, self.household_w)
+            if self.load_by_slot
+            else self.household_w
+        )
+        power = self.pv[slot] - demand
         if not isfinite(power):
             raise InvalidInput("invalid_pv")
         return power
@@ -137,12 +162,12 @@ def simulate(
     now: datetime,
     model: Model,
     soc: float,
-    measured_w: float,
+    measured_w: float | None,
     series: Series | None = None,
     fallback: str | None = None,
 ) -> Forecast:
     """Project from a real SoC. Stop before gaps, never invent a future PV slot."""
-    if now.tzinfo is None or not 0 <= soc <= 100 or not isfinite(measured_w):
+    if now.tzinfo is None or not 0 <= soc <= 100:
         raise InvalidInput("invalid_measurement")
     now = now.astimezone(UTC)
     end = now + timedelta(hours=model.hours)
@@ -161,6 +186,9 @@ def simulate(
     empty = full = None
     eta = None
     if series is None:
+        # Never pass off unavailable battery meters as a zero-watt fallback.
+        if measured_w is None or not isfinite(measured_w):
+            raise InvalidInput("invalid_power")
         # Measured charge/discharge is already battery-side power.
         if measured_w > 0 and soc < model.maximum:
             eta = (model.maximum - soc) * model.capacity_kwh * 10 / measured_w
@@ -188,7 +216,7 @@ def simulate(
             except InvalidInput as err:
                 status, reason = "partial", str(err)
                 break
-        if not isfinite(power):
+        if power is None or not isfinite(power):
             raise InvalidInput("invalid_measurement")
         # A reading outside the limits is genuine. Only permit movement back
         # toward the range. On recovery the original limits take effect again.
@@ -214,6 +242,9 @@ def simulate(
                 empty = now
             elif before >= model.maximum and power >= 0:
                 full = now
+        if series and hit and at < hit < until:
+            # The charge level stays on the boundary for the rest of the slot.
+            points.append((hit, round(soc, 1)))
         if series is None and hit:
             # An active linear forecast ends at the physical boundary.
             until = hit

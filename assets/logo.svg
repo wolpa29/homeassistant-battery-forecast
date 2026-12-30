@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title description">
+  <title id="title">Battery Forecast</title>
+  <desc id="description">A green charge curve with a dashed forecast and an upright battery in a ring.</desc>
+  <defs>
+    <linearGradient id="navy" x1="0.12" y1="0" x2="0.87" y2="1">
+      <stop stop-color="#10263e"/>
+      <stop offset="1" stop-color="#070f29"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="506" height="506" rx="98" fill="url(#navy)" stroke="#21394f" stroke-width="6"/>
+  <g stroke-linecap="round" fill="none">
+    <path d="M75 426h362" stroke="#698198" stroke-width="13"/>
+    <path d="M81 395C150 378 151 206 223 206H280 M310 222q8 8 15 19 M343 271l12 21 M374 320q7 10 16 19 M414 360l19 12" stroke="#97f242" stroke-width="24"/>
+    <circle cx="376" cy="118" r="77" stroke="#75ad42" stroke-width="12"/>
+    <rect x="343" y="81" width="66" height="84" rx="7" stroke="#97f242" stroke-width="13"/>
+  </g>
+  <g fill="#97f242">
+    <rect x="358" y="61" width="36" height="22" rx="6"/>
+    <rect x="355" y="94" width="42" height="15" rx="4"/>
+    <rect x="355" y="115" width="42" height="15" rx="4"/>
+    <rect x="355" y="136" width="42" height="15" rx="4"/>
+  </g>
+</svg>

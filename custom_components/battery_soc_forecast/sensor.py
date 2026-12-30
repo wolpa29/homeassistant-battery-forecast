@@ -122,7 +122,9 @@ class BatterySensor(CoordinatorEntity[BatteryCoordinator], SensorEntity):
     """Preserve historical values and keep the forecast curve live only."""
 
     _attr_has_entity_name = True
-    _unrecorded_attributes = frozenset({"forecast", "generated_at", "forecast_end"})
+    _unrecorded_attributes = frozenset(
+        {"forecast", "generated_at", "forecast_end", "household_w"}
+    )
 
     def __init__(
         self, entry: BatteryEntry, description: SensorEntityDescription
@@ -149,7 +151,12 @@ class BatterySensor(CoordinatorEntity[BatteryCoordinator], SensorEntity):
         result = snapshot.forecast
         key = self.entity_description.key
         if key == "status":
-            return snapshot.issue or (result.reason if result else None) or "ok"
+            return (
+                snapshot.issue
+                or snapshot.power_issue
+                or (result.reason if result else None)
+                or "ok"
+            )
         if not result:
             return None
         match key:
@@ -169,7 +176,8 @@ class BatterySensor(CoordinatorEntity[BatteryCoordinator], SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        result = self.coordinator.data.forecast
+        snapshot = self.coordinator.data
+        result = snapshot.forecast
         if self.entity_description.key != "soc" or not result:
             return None
         settings = self.coordinator.settings
@@ -191,6 +199,13 @@ class BatterySensor(CoordinatorEntity[BatteryCoordinator], SensorEntity):
             "mode_key": result.mode,
             "status": result.status,
             "reason": result.reason,
+            "power_issue": snapshot.power_issue,
+            "household_w": round(snapshot.household_w, 1)
+            if snapshot.household_w is not None
+            else None,
+            "load_method": snapshot.load_method,
+            "coverage_shortened": snapshot.coverage_shortened,
+            "pv_condition": snapshot.pv_condition,
         }
 
     async def async_update(self) -> None:

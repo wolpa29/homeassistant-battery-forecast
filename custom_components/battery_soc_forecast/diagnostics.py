@@ -23,5 +23,8 @@ async def async_get_config_entry_diagnostics(
         "mode": forecast.mode if forecast else None,
         "status": forecast.status if forecast else "unavailable",
         "reason": forecast.reason if forecast else snapshot.issue,
+        "load_method": snapshot.load_method,
+        "power_issue": snapshot.power_issue,
+        "coverage_shortened": snapshot.coverage_shortened,
         "point_count": len(forecast.points) if forecast else 0,
     }

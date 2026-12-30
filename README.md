@@ -11,11 +11,15 @@ Home Assistant 2026.12+ · [Deutsch](docs/README.de.md) · [Sensors & examples](
 
 ## 1. Install
 
+<!-- ha-marketplace:exclude-start -->
+[![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=wolpa29&repository=homeassistant-battery-forecast&category=integration)
 [![Open in Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=wolpa29&repository=homeassistant-battery-forecast&category=integration)
+<!-- ha-marketplace:exclude-end -->
 
-Select **Install** in Marketplace. Alternatively, add [this repository](https://github.com/wolpa29/homeassistant-battery-forecast) under **HACS → ⋮ → Custom repositories** as an **Integration**, then download **Battery Forecast**.
+- **HACS** · Search for **Battery Forecast** and select **Download**.
+- **Marketplace** · Open **Battery Forecast** and select **Install**.
 
-Restart Home Assistant. Open **Settings → Devices & services → Add integration → Battery Forecast**.
+**Restart Home Assistant.** For a new installation, go to **Settings → Devices & services → Add integration → Battery Forecast**.
 
 **Updating from Battery SoC Forecast?** Keep your entry and use **⋮ → Reconfigure**. Sensor IDs and custom names stay in place. [Upgrade notes](docs/reference.md#updating)
 
